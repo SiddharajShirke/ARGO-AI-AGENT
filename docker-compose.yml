@@ -1,95 +1,545 @@
+# docker-compose.yml - PRODUCTION-READY ARGO AI AGENT INFRASTRUCTURE
+# 🐳 Complete Docker setup with PostgreSQL, ChromaDB, Redis, and monitoring
+# 🌊 Optimized for ARGO data processing and competition demonstrations
+# 🔧 Production-grade configuration with health checks and persistent storage
+
 version: '3.8'
 
 services:
-  # HTML + FastAPI service
-  web:
-    build: .
+  # ==================== MAIN APPLICATION SERVICE ====================
+  argo-ai-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - PYTHON_VERSION=3.11
+        - BUILD_ENV=production
+    container_name: argo-ai-agent
     ports:
-      - "8002:8002"
+      - "8002:8002" # Main API port
+      - "8501:8501" # Streamlit dashboard (if enabled)
     environment:
-      - DATABASE_URL=postgresql://argo_user:argo_password@postgres:5432/indian_ocean_argo
+      # Database configuration
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=indian_ocean_argo
+      - POSTGRES_USER=argo_user
+      - POSTGRES_PASSWORD=argo_password
+
+      # Vector database configuration
       - CHROMA_HOST=chromadb
       - CHROMA_PORT=8000
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - CHROMA_PERSIST_DIR=/app/data/chroma
+
+      # Redis configuration
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+
+      # AI/LLM configuration
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - DEFAULT_LLM_MODEL=gemini-1.5-flash
+      - EMBEDDING_PROVIDER=gemini
+      - EMBEDDING_MODEL_NAME=embedding-001
+      - EMBEDDING_DIMENSION=768
+      - EMBEDDING_BATCH_SIZE=20
+
+      # Application configuration
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - LOG_LEVEL=INFO
+      - API_HOST=0.0.0.0
+      - API_PORT=8002
+
+      # ARGO processing configuration
+      - ENABLE_ARGO_PROCESSING=true
+      - ENABLE_BACKGROUND_PROCESSING=true
+      - AUTO_QUALITY_FILTERING=true
+      - ENABLE_SCIENTIFIC_VALIDATION=true
+
+      # Security and performance
+      - SECRET_KEY=${SECRET_KEY:-argo-ai-agent-production-secret-key-2025}
+      - USE_REDIS_CACHING=true
+      - CACHE_EXPIRY_SECONDS=1800
+      - MAX_MEMORY_USAGE_GB=8.0
+
+      # Competition/demo settings
+      - DEMO_MODE=false
+      - ENABLE_REAL_TIME_PROCESSING=true
+      - DEMO_MAX_PROFILES=500
+
     depends_on:
-      - postgres
-      - chromadb
+      postgres:
+        condition: service_healthy
+      chromadb:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
     volumes:
+      # Application data persistence
+      - ./data:/app/data
       - ./logs:/app/logs
+      - ./exports:/app/exports
+
+      # Configuration files
+      - ./config:/app/config:ro
+
+      # NetCDF data processing
+      - argo_netcdf_data:/app/data/netcdf
+      - argo_processed_data:/app/data/processed
+
+      # Temporary processing space
+      - /tmp/argo_processing:/tmp/argo_processing
+
     networks:
       - argo-network
+
     restart: unless-stopped
 
-  # Database (unchanged)
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8002/health", "||", "exit", "1" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s # Allow time for full initialization
+
+    # Resource limits for production stability
+    deploy:
+      resources:
+        limits:
+          memory: 8G
+          cpus: '4.0'
+        reservations:
+          memory: 2G
+          cpus: '1.0'
+
+    # Security context
+    user: "1000:1000" # Non-root user for security
+
+    # Label for monitoring and management
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.argo-api.rule=Host(`api.argo-ai.local`)"
+      - "traefik.http.services.argo-api.loadbalancer.server.port=8002"
+      - "app.name=argo-ai-agent"
+      - "app.version=5.0.0"
+      - "app.environment=production"
+
+  # ==================== POSTGRESQL DATABASE ====================
   postgres:
-    image: postgres:15
+    image: postgres:15-alpine
+    container_name: argo-postgres
+    hostname: postgres
+
     environment:
+      # Database configuration
       POSTGRES_DB: indian_ocean_argo
       POSTGRES_USER: argo_user
       POSTGRES_PASSWORD: argo_password
       PGDATA: /var/lib/postgresql/data/pgdata
-    command: postgres -c listen_addresses='*' -c max_connections=100
+
+      # Performance tuning
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --locale=C"
+
+      # Security
+      POSTGRES_HOST_AUTH_METHOD: md5
+
+    command: >
+      postgres -c listen_addresses='*' -c max_connections=200 -c shared_buffers=256MB -c effective_cache_size=1GB -c maintenance_work_mem=64MB -c checkpoint_completion_target=0.9 -c wal_buffers=16MB -c default_statistics_target=100 -c random_page_cost=1.1 -c effective_io_concurrency=200 -c work_mem=4MB -c min_wal_size=1GB -c max_wal_size=4GB -c max_worker_processes=8 -c max_parallel_workers_per_gather=2 -c max_parallel_workers=8 -c max_parallel_maintenance_workers=2 -c log_statement=all -c log_duration=on -c log_min_duration_statement=1000
+
     ports:
       - "5432:5432"
+
     volumes:
+      # Data persistence
       - postgres_data:/var/lib/postgresql/data
+
+      # Custom initialization scripts
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+
+      # Configuration files
+      - ./docker/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+
+      # Backup directory
+      - ./backups/postgres:/backups
+
+    networks:
+      - argo-network
+
+    restart: unless-stopped
+
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U argo_user" ]
+      test: [ "CMD-SHELL", "pg_isready -U argo_user -d indian_ocean_argo -h localhost" ]
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - argo-network
-    restart: unless-stopped
+      start_period: 30s
 
-  # Vector Database (unchanged)  
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2.0'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+
+    # Security
+    user: "999:999" # postgres user
+
+    labels:
+      - "app.name=argo-postgres"
+      - "app.version=15"
+      - "app.environment=production"
+
+  # ==================== CHROMADB VECTOR DATABASE ====================
   chromadb:
     image: chromadb/chroma:0.4.24
-    container_name: chromadb
+    container_name: argo-chromadb
+    hostname: chromadb
+
     ports:
-      - "8001:8000"
-    volumes:
-      - chroma_data:/chroma/chroma
+      - "8001:8000" # External access port mapping
+
     environment:
-      - CHROMA_HOST=0.0.0.0
-      - CHROMA_PORT=8000
-      - CHROMA_CORS_ALLOW_ORIGINS=["*"]
+      # Server configuration
+      - CHROMA_SERVER_HOST=0.0.0.0
+      - CHROMA_SERVER_HTTP_PORT=8000
+      - CHROMA_SERVER_GRPC_PORT=50051
+
+      # Data persistence
       - PERSIST_DIRECTORY=/chroma/chroma
+      - IS_PERSISTENT=TRUE
+
+      # Security and CORS
+      - CHROMA_SERVER_CORS_ALLOW_ORIGINS=["http://localhost:8002","http://argo-ai-agent:8002","*"]
+      # - CHROMA_SERVER_AUTH_CREDENTIALS_PROVIDER=chromadb.auth.providers.HtpasswdFileServerAuthCredentialsProvider
+      # - CHROMA_SERVER_AUTH_CREDENTIALS_FILE=/chroma/auth/.htpasswd
+
+      # Performance tuning
+      - CHROMA_SEGMENT_CACHE_POLICY=LRU
+      - CHROMA_SEGMENT_CACHE_SIZE=1000000
+
+      # Telemetry and logging
       - ANONYMIZED_TELEMETRY=false
+      - CHROMA_LOG_LEVEL=INFO
+
+      # Advanced settings
       - ALLOW_RESET=true
+      - CHROMA_SERVER_SSL_ENABLED=false
+
+    volumes:
+      # Data persistence
+      - chroma_data:/chroma/chroma
+
+      # Authentication files
+      - ./docker/chromadb/auth:/chroma/auth:ro
+
+      # Configuration
+      - ./docker/chromadb/config:/chroma/config:ro
+
+      # Backup directory
+      - ./backups/chromadb:/backups
+
+    networks:
+      - argo-network
+
+    restart: unless-stopped
+
+    # healthcheck:
+    #   test: ["CMD-SHELL", "pgrep -f uvicorn || exit 1"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 3
+    #   start_period: 60s
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: '2.0'
+        reservations:
+          memory: 1G
+          cpus: '0.5'
+
+    labels:
+      - "app.name=argo-chromadb"
+      - "app.version=0.4.24"
+      - "app.environment=production"
+
+  # ==================== REDIS CACHE ====================
+  redis:
+    image: redis:7-alpine
+    container_name: argo-redis
+    hostname: redis
+
+    ports:
+      - "6379:6379"
+
+    command: >
+      redis-server --bind 0.0.0.0 --port 6379 --appendonly yes --appendfsync everysec --maxmemory 1gb --maxmemory-policy allkeys-lru --tcp-keepalive 300 --timeout 0 --databases 16 --save 900 1 --save 300 10 --save 60 10000 --rdbcompression yes --rdbchecksum yes --stop-writes-on-bgsave-error yes --dir /data --dbfilename dump.rdb --requirepass ${REDIS_PASSWORD:-argo_redis_2025}
+
+    volumes:
+      # Data persistence
+      - redis_data:/data
+
+      # Configuration
+      - ./docker/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+
+      # Backup directory
+      - ./backups/redis:/backups
+
+    networks:
+      - argo-network
+
+    restart: unless-stopped
+
     healthcheck:
-      test: [ "CMD-SHELL", "curl -f http://localhost:8000/api/v1/heartbeat || exit 1" ]
+      test: [ "CMD", "redis-cli", "--no-auth-warning", "-a", "${REDIS_PASSWORD:-argo_redis_2025}", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+        reservations:
+          memory: 256M
+          cpus: '0.25'
+
+    labels:
+      - "app.name=argo-redis"
+      - "app.version=7"
+      - "app.environment=production"
+
+  # ==================== NGINX REVERSE PROXY ====================
+  nginx:
+    image: nginx:alpine
+    container_name: argo-nginx
+
+    ports:
+      - "80:80"
+      - "443:443"
+
+    volumes:
+      # Configuration
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/conf.d:/etc/nginx/conf.d:ro
+
+      # Static files
+      - ./static:/usr/share/nginx/html/static:ro
+
+      # SSL certificates (for production)
+      - ./docker/nginx/ssl:/etc/nginx/ssl:ro
+
+      # Logs
+      - ./logs/nginx:/var/log/nginx
+
+    depends_on:
+      - argo-ai-agent
+
+    networks:
+      - argo-network
+
+    restart: unless-stopped
+
+    healthcheck:
+      test: [ "CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/health", "||", "exit", "1" ]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 60s
-    networks:
-      - argo-network
-    restart: unless-stopped
 
-  redis:
-    image: redis:7-alpine
+    labels:
+      - "app.name=argo-nginx"
+      - "app.version=alpine"
+      - "app.environment=production"
+
+  # ==================== MONITORING & OBSERVABILITY ====================
+
+  # Prometheus for metrics collection
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: argo-prometheus
+
     ports:
-      - "6379:6379"
+      - "9090:9090"
+
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=15d'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+
     volumes:
-      - redis_data:/data
-    command: redis-server --bind 0.0.0.0 --appendonly yes --maxmemory 512mb
-    sysctls:
-      - net.core.somaxconn=511
-    healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+
     networks:
       - argo-network
+
     restart: unless-stopped
 
+    labels:
+      - "app.name=argo-prometheus"
+      - "app.environment=production"
+
+  # Grafana for visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: argo-grafana
+
+    ports:
+      - "3000:3000"
+
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-argo_admin_2025}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=http://localhost:3000/
+      - GF_INSTALL_PLUGINS=grafana-clock-panel,grafana-simple-json-datasource
+
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./docker/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./docker/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+
+    depends_on:
+      - prometheus
+
+    networks:
+      - argo-network
+
+    restart: unless-stopped
+
+    labels:
+      - "app.name=argo-grafana"
+      - "app.environment=production"
+  # ==================== BACKUP SERVICE ====================
+  # Temporarily commented out to avoid build issues
+  # backup:
+  #   build:
+  #     context: ./docker/backup
+  #     dockerfile: Dockerfile
+  #   container_name: argo-backup
+  #   
+  #   environment:
+  #     - BACKUP_SCHEDULE=0 2 * * *  # Daily at 2 AM
+  #     - POSTGRES_HOST=postgres
+  #     - POSTGRES_DB=indian_ocean_argo
+  #     - POSTGRES_USER=argo_user
+  #     - POSTGRES_PASSWORD=argo_password
+  #     - BACKUP_RETENTION_DAYS=30
+  #     
+  #   volumes:
+  #     - ./backups:/backups
+  #     - postgres_data:/source/postgres:ro
+  #     - chroma_data:/source/chromadb:ro
+  #     - redis_data:/source/redis:ro
+  #     
+  #   depends_on:
+  #     - postgres
+  #     - chromadb
+  #     - redis
+  #     
+  #   networks:
+  #     - argo-network
+  #     
+  #   restart: unless-stopped
+  #   
+  #   labels:
+  #     - "app.name=argo-backup"
+  #     - "app.environment=production"
+
+  # ==================== NETWORKS ====================
 networks:
   argo-network:
     driver: bridge
+    name: argo-network
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.20.0.0/16
+          gateway: 172.20.0.1
+    labels:
+      - "app.network=argo-ai-agent"
+      - "app.environment=production"
 
+# ==================== PERSISTENT VOLUMES ====================
 volumes:
+  # Database storage
   postgres_data:
-  redis_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/postgres
+    labels:
+      - "app.data=postgres"
+      - "app.environment=production"
+
+  # Vector database storage
   chroma_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/chromadb
+    labels:
+      - "app.data=chromadb"
+      - "app.environment=production"
+
+  # Cache storage
+  redis_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/redis
+    labels:
+      - "app.data=redis"
+      - "app.environment=production"
+
+  # ARGO NetCDF data
+  argo_netcdf_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/netcdf
+    labels:
+      - "app.data=argo-netcdf"
+      - "app.environment=production"
+
+  # Processed ARGO data
+  argo_processed_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/processed
+    labels:
+      - "app.data=argo-processed"
+      - "app.environment=production"
+
+  # Monitoring data
+  prometheus_data:
+    driver: local
+    labels:
+      - "app.data=prometheus"
+      - "app.environment=production"
+
+  grafana_data:
+    driver: local
+    labels:
+      - "app.data=grafana"
+      - "app.environment=production"

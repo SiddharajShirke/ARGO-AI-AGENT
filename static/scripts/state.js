@@ -256,6 +256,44 @@ class AppState {
             });
         });
     }
+
+    // Notification system
+    addNotification(notification) {
+        const notifications = this.get('notifications') || [];
+        const newNotification = {
+            id: Date.now(),
+            timestamp: new Date(),
+            type: 'info',
+            duration: 5000,
+            ...notification
+        };
+
+        notifications.push(newNotification);
+        this.set('notifications', notifications);
+
+        console.log(`📢 Notification added:`, newNotification);
+
+        // Auto-remove after duration
+        if (newNotification.duration > 0) {
+            setTimeout(() => {
+                this.removeNotification(newNotification.id);
+            }, newNotification.duration);
+        }
+
+        return newNotification.id;
+    }
+
+    removeNotification(id) {
+        const notifications = this.get('notifications') || [];
+        const filtered = notifications.filter(n => n.id !== id);
+        this.set('notifications', filtered);
+        return this;
+    }
+
+    clearNotifications() {
+        this.set('notifications', []);
+        return this;
+    }
 }
 
 // State validation helpers

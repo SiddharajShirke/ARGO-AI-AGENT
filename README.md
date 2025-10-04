@@ -433,7 +433,7 @@ The system uses three databases:
 
 Supports multiple LLM providers:
 
-- **OpenAI**: GPT-3.5, GPT-4 models
+- **Google Gemini**: Gemini Pro, Gemini Flash models
 - **Google Gemini**: Gemini Pro models
 - **Local Models**: Configurable for local deployment
 

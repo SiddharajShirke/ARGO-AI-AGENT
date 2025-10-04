@@ -47,21 +47,21 @@ class EmbeddingProvider:
             return
         except ImportError:
             logger.info("Sentence-transformers not available")
-        
-        # Try to initialize OpenAI embeddings
+
+        # Try to initialize GEMINI embeddings
         try:
-            import openai
+            import google.generativeai as genai
             from ..core.config import settings
-            if hasattr(settings, 'OPENAI_API_KEY') and settings.OPENAI_API_KEY:
-                openai.api_key = settings.OPENAI_API_KEY
-                self.openai_client = openai
+            if hasattr(settings, 'GEMINI_API_KEY') and settings.GEMINI_API_KEY:
+                genai.api_key = settings.GEMINI_API_KEY
+                self.genai_client = genai
                 self.model_name = "text-embedding-ada-002"
                 self.dimension = 1536
-                logger.info("OpenAI embeddings initialized")
+                logger.info("GEMINI embeddings initialized")
                 return
         except ImportError:
-            logger.info("OpenAI not available")
-        
+            logger.info("GEMINI not available")
+
         # Fallback to simple embeddings
         logger.info("Using fallback embedding generation")
         self.model = None
@@ -77,10 +77,10 @@ class EmbeddingProvider:
             if hasattr(self, 'model') and self.model:
                 embedding = self.model.encode(text).tolist()
                 return embedding
-            
-            # Use OpenAI if available
-            if hasattr(self, 'openai_client'):
-                response = await self.openai_client.Embedding.acreate(
+
+            # Use GEMINI if available
+            if hasattr(self, 'GEMINI_client'):
+                response = await self.GEMINI_client.Embedding.acreate(
                     input=text,
                     model=self.model_name
                 )

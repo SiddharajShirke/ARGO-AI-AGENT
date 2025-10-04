@@ -1,0 +1,25 @@
+# ChromaDB Configuration
+# This file contains basic configuration for ChromaDB server
+
+# Server settings
+host: "0.0.0.0"
+port: 8000
+
+# Authentication
+auth_enabled: true
+auth_provider: "chromadb.auth.providers.HtpasswdFileServerAuthCredentialsProvider"
+auth_credentials_file: "/chroma/auth/.htpasswd"
+
+# Logging
+log_level: "INFO"
+
+# Data persistence
+persist_directory: "/chroma/chroma"
+is_persistent: true
+
+# Performance settings
+segment_cache_policy: "LRU"
+segment_cache_size: 1000000
+
+# Security
+cors_allow_origins: ["http://localhost:8002", "http://argo-ai-agent:8002", "*"]

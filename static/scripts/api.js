@@ -327,6 +327,99 @@ class APIClient {
         return this.get(`/regions/${region}/analysis`, params);
     }
 
+    // Dashboard-specific methods for frontend integration
+    async loadProfiles(region = null, limit = 100) {
+        const params = { limit };
+        if (region) params.region = region;
+
+        try {
+            const response = await this.get('/profiles', params);
+            return {
+                profiles: response.profiles || [],
+                total: response.total || 0,
+                region: region,
+                success: true
+            };
+        } catch (error) {
+            console.error('Failed to load profiles:', error);
+            return {
+                profiles: [],
+                total: 0,
+                region: region,
+                success: false,
+                error: error.message
+            };
+        }
+    }
+
+    // Chatbot AI Query - main method for chat integration
+    async sendChat(query, language = "en", region = null) {
+        try {
+            const body = { query, language };
+            if (region) body.region = region;
+
+            const response = await this.post('/query', body);
+            return {
+                response: response.response || 'No response received',
+                data_summary: response.data_summary || {},
+                metadata: response.metadata || {},
+                profiles_found: response.profiles_found || 0,
+                query_time: response.query_time || 0,
+                success: true
+            };
+        } catch (error) {
+            console.error('Chat query failed:', error);
+            return {
+                response: `Sorry, I encountered an error: ${error.message}`,
+                data_summary: {},
+                metadata: {},
+                profiles_found: 0,
+                query_time: 0,
+                success: false,
+                error: error.message
+            };
+        }
+    }
+
+    // File upload for batch ingestion (admin feature)
+    async uploadFiles(files) {
+        try {
+            const formData = new FormData();
+            for (const file of files) {
+                formData.append('files', file);
+            }
+
+            const response = await this.request('/ingest', {
+                method: 'POST',
+                body: formData,
+                headers: {} // Let browser set content-type for FormData
+            });
+
+            return {
+                success: true,
+                result: response.ingest_result || response,
+                message: 'Files uploaded successfully'
+            };
+        } catch (error) {
+            console.error('File upload failed:', error);
+            return {
+                success: false,
+                error: error.message,
+                message: 'Upload failed'
+            };
+        }
+    }
+
+    // Data export - triggers download
+    downloadData(region = null, format = "csv") {
+        const params = new URLSearchParams();
+        if (region) params.append('region', region);
+        params.append('format', format);
+
+        const url = `${this.baseURL}/export?${params.toString()}`;
+        window.open(url, "_blank");
+    }
+
     // Profile Endpoints
     async getProfiles(params = {}) {
         return this.get('/profiles', params);
